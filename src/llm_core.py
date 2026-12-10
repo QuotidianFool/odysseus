@@ -2352,6 +2352,35 @@ def _nonstream_openai_response_text(msg: Dict, thinking_mode: Optional[str]) -> 
     return text_part or reasoning or ""
 
 
+
+def _consolidate_system_messages(messages: List[Dict]) -> List[Dict]:
+    """Return messages with a single leading system message.
+
+    Some models (e.g. Qwen3.5) reject system messages that are not first, so
+    system messages are merged into one at the start. The exception is a
+    harness note that arrives right after a tool result: it is appended to
+    that tool result instead. Moving it to the top rewrote the start of the
+    prompt on every agent round, so a local server's prompt cache (and the
+    recurrent state of hybrid models such as Qwen 4) had to re-read the whole
+    prompt each time.
+    """
+    sys_parts: List[str] = []
+    out: List[Dict] = []
+    for m in messages:
+        if m.get("role") == "system":
+            prev = out[-1] if out else None
+            if prev is not None and prev.get("role") == "tool" and isinstance(prev.get("content"), str):
+                merged = dict(prev)
+                merged["content"] = (prev.get("content") or "") + "\n\n[Odysseus note] " + (m.get("content") or "")
+                out[-1] = merged
+                continue
+            sys_parts.append(m.get("content") or "")
+        else:
+            out.append(m)
+    if sys_parts:
+        return [{"role": "system", "content": "\n\n".join(sys_parts)}] + out
+    return out
+
 def llm_call(url: str, model: str, messages: List[Dict], temperature: Optional[float] = None,
              max_tokens: int = LLMConfig.DEFAULT_MAX_TOKENS, headers: Optional[Dict] = None,
              timeout: int = LLMConfig.DEFAULT_TIMEOUT, prompt_type: Optional[str] = None,
@@ -2374,17 +2403,7 @@ def llm_call(url: str, model: str, messages: List[Dict], temperature: Optional[f
     messages_copy = _sanitize_llm_messages(messages)
 
     # Consolidate multiple system messages into one at the start.
-    sys_parts = []
-    non_sys = []
-    for m in messages_copy:
-        if m.get("role") == "system":
-            sys_parts.append(m.get('content') or '')
-        else:
-            non_sys.append(m)
-    if sys_parts:
-        messages_copy = [{"role": "system", "content": "\n\n".join(sys_parts)}] + non_sys
-    else:
-        messages_copy = non_sys
+    messages_copy = _consolidate_system_messages(messages_copy)
 
     provider = _detect_provider(url)
     cache_key = _get_cache_key(
@@ -2689,17 +2708,7 @@ async def llm_call_async(
     messages_copy = _sanitize_llm_messages(messages)
 
     # Consolidate multiple system messages into one at the start.
-    sys_parts = []
-    non_sys = []
-    for m in messages_copy:
-        if m.get("role") == "system":
-            sys_parts.append(m.get('content') or '')
-        else:
-            non_sys.append(m)
-    if sys_parts:
-        messages_copy = [{"role": "system", "content": "\n\n".join(sys_parts)}] + non_sys
-    else:
-        messages_copy = non_sys
+    messages_copy = _consolidate_system_messages(messages_copy)
 
     # Non-streaming background callers historically inherited the 32k global
     # default even when the selected local endpoint exposed a smaller context
@@ -3038,17 +3047,7 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
 
     # Consolidate multiple system messages into one at the start.
     # Some models (e.g. Qwen3.5) reject system messages that aren't first.
-    sys_parts = []
-    non_sys = []
-    for m in messages_copy:
-        if m.get("role") == "system":
-            sys_parts.append(m.get('content') or '')
-        else:
-            non_sys.append(m)
-    if sys_parts:
-        messages_copy = [{"role": "system", "content": "\n\n".join(sys_parts)}] + non_sys
-    else:
-        messages_copy = non_sys
+    messages_copy = _consolidate_system_messages(messages_copy)
 
     if provider == "anthropic":
         target_url = _normalize_anthropic_url(url)
