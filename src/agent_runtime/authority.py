@@ -685,7 +685,10 @@ def seal_task_authority(prompt, task_type, action, *, owner=None, parent_authori
         # always stopped with "No active workspace is set".
         default_workspace = _default_task_workspace()
         if default_workspace:
-            authority = replace(authority, workspace=default_workspace)
+            # Bind the workspace exactly as a chat request does: the workspace
+            # path plus its sealed filesystem root (identity-checked at use).
+            bound = create_request_authority(str(prompt or ""), owner=owner, workspace=default_workspace)
+            authority = replace(authority, workspace=bound.workspace, resource_roots=bound.resource_roots)
     return _json({"task_input": [prompt, task_type, action], "authority": authority.to_dict()})
 
 
