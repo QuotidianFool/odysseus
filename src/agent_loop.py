@@ -36473,6 +36473,35 @@ async def stream_agent_loop(
                 )
                 break
 
+        def _append_round_tool_results():
+            # Feed this round's calls and results back for the next round.
+            _append_tool_results(messages, round_response, converted_calls,
+                                 tool_results, tool_result_texts, used_native, round_num,
+                                 round_reasoning=round_reasoning,
+                                 tool_result_records=tool_result_records,
+                                 # DeepSeek requires its prior reasoning_content on
+                                 # the follow-up request even when native/external
+                                 # tool schemas are present. Other providers keep
+                                 # the conservative external-schema behavior.
+                                 include_reasoning_content=(
+                                     not bool(normalized_external_tool_schemas)
+                                     or _is_odysseus_qwen_model(_round_actual_model)
+                                     or bool(re.search(
+                                         r"(?:qwen3\.5|qwen35)",
+                                         str(_round_actual_model or ""),
+                                         re.IGNORECASE,
+                                     ))
+                                     or "deepseek" in str(_round_actual_model or "").lower()
+                                     or "deepseek" in str(requested_model or "").lower()
+                                     or str(_round_actual_endpoint_id or "").lower() == "flashteach"
+                                 ),
+                                 preserve_all_reasoning_content=(
+                                     "deepseek" in str(_round_actual_model or "").lower()
+                                     or "deepseek" in str(requested_model or "").lower()
+                                     or str(_round_actual_endpoint_id or "").lower() == "flashteach"
+                                 ),
+                                 allow_visual_evidence=_allow_visual_tool_evidence_for_model(_round_actual_model))
+
         if (
             (_post_effectful_mutation_done or _inspection_edit_completed or _file_creation_completed)
             and _post_edit_verification_required
@@ -36480,6 +36509,9 @@ async def stream_agent_loop(
             and not _post_edit_verification_nudge_sent
         ):
             _post_edit_verification_nudge_sent = True
+            # Keep the successful edit in the history: without it the model is told the
+            # edit succeeded but cannot see it, and repeats the identical write.
+            _append_round_tool_results()
             messages.append({
                 "role": "system",
                 "content": (
@@ -36729,32 +36761,7 @@ async def stream_agent_loop(
         # tool_blocks but stayed in native_tool_calls, so indexing results by
         # native position mis-attached each result to the wrong tool_call_id
         # (and left the real call answered empty).
-        _append_tool_results(messages, round_response, converted_calls,
-                             tool_results, tool_result_texts, used_native, round_num,
-                             round_reasoning=round_reasoning,
-                             tool_result_records=tool_result_records,
-                             # DeepSeek requires its prior reasoning_content on
-                             # the follow-up request even when native/external
-                             # tool schemas are present. Other providers keep
-                             # the conservative external-schema behavior.
-                             include_reasoning_content=(
-                                 not bool(normalized_external_tool_schemas)
-                                 or _is_odysseus_qwen_model(_round_actual_model)
-                                 or bool(re.search(
-                                     r"(?:qwen3\.5|qwen35)",
-                                     str(_round_actual_model or ""),
-                                     re.IGNORECASE,
-                                 ))
-                                 or "deepseek" in str(_round_actual_model or "").lower()
-                                 or "deepseek" in str(requested_model or "").lower()
-                                 or str(_round_actual_endpoint_id or "").lower() == "flashteach"
-                             ),
-                             preserve_all_reasoning_content=(
-                                 "deepseek" in str(_round_actual_model or "").lower()
-                                 or "deepseek" in str(requested_model or "").lower()
-                                 or str(_round_actual_endpoint_id or "").lower() == "flashteach"
-                             ),
-                             allow_visual_evidence=_allow_visual_tool_evidence_for_model(_round_actual_model))
+        _append_round_tool_results()
         if _private_browser_catalog_ready and not _force_answer:
             _force_answer = True
             messages.append({
