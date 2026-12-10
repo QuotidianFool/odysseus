@@ -19,9 +19,10 @@ def test_sse_error_message_reads_status_and_text():
     assert _sse_error_message(nested) == "timed out"
 
 
-def test_model_error_is_reported_not_summarised(monkeypatch):
+def _run_with_stream(monkeypatch, chunks):
     async def fake_stream(*args, **kwargs):
-        yield LLAMA_400
+        for chunk in chunks:
+            yield chunk
 
     async def no_wait(*args, **kwargs):
         return None
@@ -52,6 +53,34 @@ def test_model_error_is_reported_not_summarised(monkeypatch):
                            request_authority_json=None, task_type="llm", action=None)
 
     result = asyncio.run(scheduler._run_agent_loop("http://m/v1/chat/completions", "m", task, "s1"))
+    return scheduler, result
 
+
+def _data(obj):
+    return "data: " + json.dumps(obj) + "\n\n"
+
+
+def test_model_error_is_reported_not_summarised(monkeypatch):
+    scheduler, result = _run_with_stream(monkeypatch, [LLAMA_400])
     assert result.startswith("Model request failed: HTTP 400")
     assert scheduler._last_llm_error.startswith("HTTP 400")
+
+
+def test_model_error_with_a_failure_answer_is_still_an_error(monkeypatch):
+    scheduler, result = _run_with_stream(monkeypatch, [
+        LLAMA_400,
+        _data({"type": "final_response", "content": "The task is incomplete: Model request failed."}),
+        _data({"type": "completion_decision", "data": {"status": "blocked"}}),
+    ])
+    assert "Model request failed" in result
+    assert scheduler._last_llm_error.startswith("HTTP 400")
+
+
+def test_model_error_after_verified_work_stays_a_success(monkeypatch):
+    scheduler, result = _run_with_stream(monkeypatch, [
+        LLAMA_400,
+        _data({"type": "final_response", "content": "Done. Created and verified `changes.md`."}),
+        _data({"type": "completion_decision", "data": {"status": "verified"}}),
+    ])
+    assert result.startswith("Done.")
+    assert not scheduler._last_llm_error

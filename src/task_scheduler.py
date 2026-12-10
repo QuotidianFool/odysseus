@@ -2086,6 +2086,7 @@ class TaskScheduler:
         tool_results = []
         approval_pause = None
         stream_error = None
+        completion_status = None
 
         # Honor per-task max_steps (defense against runaway agent loops).
         # Falls back to 20 if not set — the historical default.
@@ -2145,6 +2146,8 @@ class TaskScheduler:
                                 full_text = ""
                                 final_text_replaced = False
                             full_text += data["delta"]
+                        elif data.get("type") == "completion_decision":
+                            completion_status = str((data.get("data") or {}).get("status") or "")
                         elif data.get("type") == "final_response":
                             # The completion gate may present its sanitized
                             # answer as one replacement instead of deltas.
@@ -2194,10 +2197,13 @@ class TaskScheduler:
                 "interactively to inspect and approve the action."
             )
 
-        if stream_error and not full_text.strip():
-            # The model never answered. A grace summary would call the same failing
-            # model and get recorded as a success; report the failure instead.
+        if stream_error and completion_status not in ("verified", "satisfied"):
+            # The model request failed and the work was not completed. The agent
+            # loop may still have produced a "Model request failed" answer; either
+            # way this run is an error, not a success.
             self._last_llm_error = stream_error
+            if full_text.strip():
+                return full_text
             done = "\n".join(tool_results[-5:])
             return f"Model request failed: {stream_error}" + (f"\n\nTool results before the failure:\n{done}" if done else "")
 
