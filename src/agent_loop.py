@@ -16435,7 +16435,9 @@ def _requested_artifact_readback(text: str) -> bool:
 
     value = str(text or "")
     return bool(re.search(
-        r"\b(?:inspect|review|check|verify|read(?:\s+it)?\s+back)\b"
+        r"\bread\s+(?:(?:it|this|that|the|my|your)\s+)?(?:(?:saved|written|new|output)\s+)?"
+        r"(?:file|output|result|artifact|text|note)?\s*back\b"
+        r"|\b(?:inspect|review|check|verify|read(?:\s+it)?\s+back)\b"
         r".{0,100}\b(?:saved|written|created|output|file|artifact)\b"
         r"|\b(?:saved|written|created|output|file|artifact)\b"
         r".{0,100}\b(?:inspect|review|check|verify|read(?:\s+it)?\s+back)\b",
@@ -30794,7 +30796,8 @@ async def stream_agent_loop(
                         "for verification. "
                         + (
                             "Read the saved output artifact now with read_file, then summarize. "
-                            if _artifact_readback_requested
+                            if (_artifact_readback_requested
+                                or "host_shell" not in set(_tool_names_sent or ()))
                             else "Do that now with one concrete tool call using the requested command (host_shell), then summarize. "
                         )
                         + "Do not stop after the edit."
@@ -36484,7 +36487,8 @@ async def stream_agent_loop(
                     "for verification. "
                     + (
                         "Read the saved output artifact now with read_file, then summarize. "
-                        if _artifact_readback_requested
+                        if (_artifact_readback_requested
+                            or "host_shell" not in set(_tool_names_sent or ()))
                         else "Do that now with one concrete tool call using the requested command (host_shell), then summarize. "
                     )
                     + "Do not stop after the edit."
