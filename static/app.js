@@ -158,15 +158,20 @@ function initForegroundActivityHeartbeat() {
       body: '{}',
     }).catch(() => {});
   };
+  // A visible tab nobody is using must not hold background tasks off forever:
+  // the 15 s keep-alive only runs while there was real input in the last minute.
+  const idleAfterMs = 60000;
+  let lastInput = Date.now();
+  const onInput = () => { lastInput = Date.now(); send(false); };
   send(true);
-  window.addEventListener('focus', () => send(true));
+  window.addEventListener('focus', () => { lastInput = Date.now(); send(true); });
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState !== 'hidden') send(true);
+    if (document.visibilityState !== 'hidden') { lastInput = Date.now(); send(true); }
   });
   ['pointerdown', 'keydown', 'touchstart', 'scroll'].forEach(type => {
-    window.addEventListener(type, () => send(false), { passive: true, capture: true });
+    window.addEventListener(type, onInput, { passive: true, capture: true });
   });
-  setInterval(() => send(false), 15000);
+  setInterval(() => { if (Date.now() - lastInput < idleAfterMs) send(false); }, 15000);
 }
 initForegroundActivityHeartbeat();
 
