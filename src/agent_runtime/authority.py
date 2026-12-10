@@ -679,7 +679,26 @@ def seal_task_authority(prompt, task_type, action, *, owner=None, parent_authori
                                             job_resources=parent.job_resources,
                                             browser_sessions=parent.browser_sessions,
                                             browser_pages=parent.browser_pages))
+    if parent_authority is MISSING_AUTHORITY and not authority.workspace:
+        # A task the user scheduled directly runs where their chats run: the
+        # vetted ODYSSEUS_WORKSPACE_DEFAULT. Without it, file-producing tasks
+        # always stopped with "No active workspace is set".
+        default_workspace = _default_task_workspace()
+        if default_workspace:
+            authority = replace(authority, workspace=default_workspace)
     return _json({"task_input": [prompt, task_type, action], "authority": authority.to_dict()})
+
+
+def _default_task_workspace():
+    configured = os.environ.get("ODYSSEUS_WORKSPACE_DEFAULT", "").strip()
+    if not configured:
+        return ""
+    try:
+        from src.tool_execution import vet_workspace
+        from src.workspace_paths import backend_workspace_path
+        return vet_workspace(backend_workspace_path(configured)) or ""
+    except Exception:
+        return ""
 
 
 def restore_task_authority(snapshot, prompt, task_type, action, *, owner=None, session_id=None):
