@@ -1,6 +1,7 @@
 # app.py — slim orchestrator
 import mimetypes
 import os
+from pathlib import Path  # the bearer-token check in the auth middleware uses Path
 import sys
 import asyncio
 import time

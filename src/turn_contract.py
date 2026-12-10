@@ -72,6 +72,26 @@ def _mentions_workspace_artifact(text: str) -> bool:
     )
 
 
+def _requests_workspace_file_output(text: str) -> bool:
+    """A job that asks for a file written in the workspace ("in the workspace, create notes.md ...",
+    "write it into test.txt in the workspace", or a /workspace path) needs the bounded local
+    read/write/verify tools as well as any web tool it names."""
+    value = str(text or "")
+    return bool(
+        re.search(r"\b(?:build|create|edit|persist|produce|save|write)\b", value, re.I)
+        and (
+            re.search(r"(?:file://)?/(?:tmp_)?workspace(?:/|\b)", value, re.I)
+            or re.search(r"\b(?:in|into|to)\s+(?:the|my|your)\s+workspace\b", value, re.I)
+        )
+        and re.search(
+            r"\b(?:artifacts?|director(?:y|ies)|files?|outputs?|results?)\b|"
+            r"\.(?:csv|html|json|jsonl|md|tex|txt)\b",
+            value,
+            re.I,
+        )
+    )
+
+
 def _mentions_workspace_output(text: str) -> bool:
     return has_prefixed_token_match(
         str(text or ""),
@@ -1080,7 +1100,7 @@ def selected_tools_for_request(message: str) -> frozenset[str] | None:
             )
         ):
             explicitly_named_web.add("web_fetch")
-        if (
+        if _requests_workspace_file_output(raw_text) or (
             re.search(r"(?:file://)?/(?:tmp_)?workspace(?:/|\b)", raw_text, re.I)
             and (
                 re.search(
@@ -1837,7 +1857,10 @@ def selected_tools_for_request(message: str) -> frozenset[str] | None:
         # A concrete page continuation consumes the URL established by prior
         # typed web evidence.  It is a fetch operation, not a new broad search
         # and not a browser-automation request merely because the user says
-        # "open".
+        # "open".  When the same request also asks for a workspace file, it is
+        # a compound job and keeps the bounded local read/write/verify tools.
+        if _requests_workspace_file_output(raw_text):
+            return frozenset({"web_fetch", "read_file", "write_file", "edit_file", "python"})
         return frozenset({"web_fetch"})
     if requests_independent_web_source(text):
         # Asking for independent corroboration requires discovery of a source;
