@@ -21,6 +21,26 @@ from src.task_action_policy import (
 logger = logging.getLogger(__name__)
 
 
+
+def _sse_error_message(event_str: str) -> str:
+    """Pull a readable message out of an ``event: error`` SSE chunk."""
+    for line in str(event_str or "").splitlines():
+        if not line.startswith("data: "):
+            continue
+        try:
+            data = json.loads(line[6:])
+        except (TypeError, ValueError):
+            return line[6:].strip()[:500]
+        if isinstance(data, dict):
+            err = data.get("error")
+            if isinstance(err, dict):
+                err = err.get("message") or json.dumps(err)[:500]
+            msg = err or data.get("message") or data.get("detail") or ""
+            status = data.get("status")
+            msg = str(msg).strip()[:500]
+            return f"HTTP {status}: {msg}" if status and msg else (msg or (f"HTTP {status}" if status else ""))
+    return ""
+
 class TaskEndpointAuthorityError(RuntimeError):
     """A scheduled task's endpoint or its credentials cannot be authorized."""
 
@@ -1077,9 +1097,14 @@ class TaskScheduler:
                     run.result = result
                 else:
                     # LLM task — use agent loop for tool access
+                    self._last_llm_error = None
                     result = await self._execute_llm_task(task, db)
-                    run.status = "success"
                     run.result = result
+                    if self._last_llm_error:
+                        run.status = "error"
+                        run.error = self._last_llm_error
+                    else:
+                        run.status = "success"
                 # Record which model actually ran (resolved inside the executor).
                 if getattr(self, "_last_run_model", None):
                     run.model = self._last_run_model
@@ -2060,6 +2085,7 @@ class TaskScheduler:
         final_text_replaced = False
         tool_results = []
         approval_pause = None
+        stream_error = None
 
         # Honor per-task max_steps (defense against runaway agent loops).
         # Falls back to 20 if not set — the historical default.
@@ -2101,6 +2127,11 @@ class TaskScheduler:
                 request_authority=request_authority,
         )) as agent_stream:
             async for event_str in agent_stream:
+                if event_str.startswith("event: error"):
+                    # The agent loop forwards provider errors (timeout, HTTP 4xx/5xx,
+                    # context overflow) as SSE error events; they carry no "delta".
+                    stream_error = _sse_error_message(event_str) or "model request failed"
+                    continue
                 if event_str.startswith("data: ") and not event_str.startswith("data: [DONE]"):
                     try:
                         data = json.loads(event_str[6:])
@@ -2162,6 +2193,13 @@ class TaskScheduler:
                 "untrusted context. That action was not executed. Run this task "
                 "interactively to inspect and approve the action."
             )
+
+        if stream_error and not full_text.strip():
+            # The model never answered. A grace summary would call the same failing
+            # model and get recorded as a success; report the failure instead.
+            self._last_llm_error = stream_error
+            done = "\n".join(tool_results[-5:])
+            return f"Model request failed: {stream_error}" + (f"\n\nTool results before the failure:\n{done}" if done else "")
 
         # Grace summarization — if the model exhausted rounds on tool calls
         # without producing a final text response, do one last LLM call

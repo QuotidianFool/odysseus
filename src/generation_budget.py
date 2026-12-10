@@ -28,6 +28,9 @@ _CONTEXT_LIMIT_PATTERNS = (
     r"maximum context(?: length| window| size)?\s*\(([\d,]+)\)",
     r"context(?: length| window| size)(?: is(?: only)?| of|:|=)\s*([\d,]+)",
     r"max(?:imum)?[_ ]model[_ ]len(?: is| of|:|=)?\s*([\d,]+)",
+    # llama.cpp: "request (80023 tokens) exceeds the available context size (65536 tokens)"
+    r"context size\s*\(([\d,]+)\s*tokens?\)",
+    r'"n_ctx"\s*:\s*([\d]+)',
 )
 
 _INPUT_TOKEN_PATTERNS = (
@@ -35,6 +38,8 @@ _INPUT_TOKEN_PATTERNS = (
     r"(?:request has|resulted in|contains?)\s*([\d,]+)\s*(?:input|prompt)?\s*tokens",
     r"([\d,]+)\s*(?:input|prompt)\s*tokens",
     r"([\d,]+)\s*in (?:the )?messages",
+    r"request\s*\(([\d,]+)\s*tokens?\)",
+    r'"n_prompt_tokens"\s*:\s*([\d]+)',
 )
 
 # Local multimodal servers tokenize an image into visual patch tokens after the

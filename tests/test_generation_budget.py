@@ -331,3 +331,33 @@ def test_context_recovery_retries_transport_wrapper_after_overflow(monkeypatch):
     assert trim_budgets[1][0] < trim_budgets[0][0]
     assert any("recovered" in chunk for chunk in chunks)
     assert not any(chunk.startswith("event: error") for chunk in chunks)
+
+
+def test_context_error_parser_reads_llama_cpp_wording_and_fields():
+    message = (
+        "request (80023 tokens) exceeds the available context size (65536 tokens), try increasing it"
+    )
+    details = parse_context_error(message)
+    assert details is not None
+    assert details.context_limit == 65536
+    assert details.input_tokens == 80023
+
+    body = (
+        '{"code": 400, "message": "' + message + '", "type": "exceed_context_size_error", '
+        '"n_prompt_tokens": 80023, "n_ctx": 65536}'
+    )
+    details = parse_context_error(body)
+    assert details is not None
+    assert details.context_limit == 65536
+    assert details.input_tokens == 80023
+
+
+def test_llama_cpp_overflow_with_provider_default_output_plans_a_trim():
+    plan = plan_context_recovery(
+        "request (80023 tokens) exceeds the available context size (65536 tokens), try increasing it",
+        0,
+        [{"role": "user", "content": "work"}],
+    )
+    assert plan is not None
+    assert plan.context_limit == 65536
+    assert plan.observed_input_tokens == 80023
