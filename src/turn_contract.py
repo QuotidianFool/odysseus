@@ -78,7 +78,10 @@ def _requests_workspace_file_output(text: str) -> bool:
     read/write/verify tools as well as any web tool it names."""
     value = str(text or "")
     return bool(
-        re.search(r"\b(?:build|create|edit|persist|produce|save|write)\b", value, re.I)
+        (
+            re.search(r"\b(?:build|create|edit|persist|produce|save|write)\b", value, re.I)
+            or re.search(r"\brequired\s+outputs?\b", value, re.I)
+        )
         and (
             re.search(r"(?:file://)?/(?:tmp_)?workspace(?:/|\b)", value, re.I)
             or re.search(r"\b(?:in|into|to)\s+(?:the|my|your)\s+workspace\b", value, re.I)
@@ -1100,23 +1103,7 @@ def selected_tools_for_request(message: str) -> frozenset[str] | None:
             )
         ):
             explicitly_named_web.add("web_fetch")
-        if _requests_workspace_file_output(raw_text) or (
-            re.search(r"(?:file://)?/(?:tmp_)?workspace(?:/|\b)", raw_text, re.I)
-            and (
-                re.search(
-                    r"\b(?:build|create|edit|persist|produce|save|write)\b",
-                    raw_text,
-                    re.I,
-                )
-                or re.search(r"\brequired\s+outputs?\b", raw_text, re.I)
-            )
-            and re.search(
-                r"\b(?:artifacts?|director(?:y|ies)|files?|outputs?|results?)\b|"
-                r"\.(?:csv|html|json|jsonl|md|tex|txt)\b",
-                raw_text,
-                re.I,
-            )
-        ):
+        if _requests_workspace_file_output(raw_text):
             # Explicit native Web names seal selection to the named tools.
             # Compound autonomous jobs also require a bounded local
             # read/write/verify surface; without it, requiring shell_files

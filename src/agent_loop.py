@@ -16408,6 +16408,13 @@ def _request_authorizes_workspace_mutation_completion(
     )
 
 
+# "read back", "read it back", "read the file back", "read that output back", ...
+_READ_BACK_RE = (
+    r"read(?:\s+(?:it|this|that|the|my|your))?(?:\s+(?:saved|written|new|output))?"
+    r"(?:\s+(?:file|output|result|artifact|text|note))?\s+back"
+)
+
+
 def _requested_post_edit_verification(text: str) -> bool:
     """Whether a coding request explicitly asks for a check after mutation."""
     value = str(text or "")
@@ -16415,16 +16422,18 @@ def _requested_post_edit_verification(text: str) -> bool:
         return False
     if _requested_verification_command(value):
         return True
+    if re.search(rf"\b{_READ_BACK_RE}\b", value, re.IGNORECASE):
+        return True  # reading the written file back is the check
     if re.search(
-        r"\b(?:inspect|review|check|verify|read(?:\s+it)?\s+back)\b"
+        rf"\b(?:inspect|review|check|verify|{_READ_BACK_RE})\b"
         r".{0,100}\b(?:saved|written|created|output|file|artifact)\b",
         value,
         re.IGNORECASE | re.DOTALL,
     ):
         return True
     return bool(re.search(
-        r"\b(?:then|after(?:wards)?|and)\b.{0,100}\b(?:run|execute|test|verify|check|inspect|review|read(?:\s+it)?\s+back|build|compile|lint)\b"
-        r"|\b(?:run|execute|test|verify|check|inspect|review|read(?:\s+it)?\s+back|build|compile|lint)\b.{0,100}\b(?:after|once|when)\b",
+        rf"\b(?:then|after(?:wards)?|and)\b.{{0,100}}\b(?:run|execute|test|verify|check|inspect|review|{_READ_BACK_RE}|build|compile|lint)\b"
+        rf"|\b(?:run|execute|test|verify|check|inspect|review|{_READ_BACK_RE}|build|compile|lint)\b.{{0,100}}\b(?:after|once|when)\b",
         value,
         re.IGNORECASE | re.DOTALL,
     ))
@@ -16435,12 +16444,11 @@ def _requested_artifact_readback(text: str) -> bool:
 
     value = str(text or "")
     return bool(re.search(
-        r"\bread\s+(?:(?:it|this|that|the|my|your)\s+)?(?:(?:saved|written|new|output)\s+)?"
-        r"(?:file|output|result|artifact|text|note)?\s*back\b"
-        r"|\b(?:inspect|review|check|verify|read(?:\s+it)?\s+back)\b"
+        rf"\b{_READ_BACK_RE}\b"
+        rf"|\b(?:inspect|review|check|verify)\b"
         r".{0,100}\b(?:saved|written|created|output|file|artifact)\b"
         r"|\b(?:saved|written|created|output|file|artifact)\b"
-        r".{0,100}\b(?:inspect|review|check|verify|read(?:\s+it)?\s+back)\b",
+        r".{0,100}\b(?:inspect|review|check|verify)\b",
         value,
         re.IGNORECASE | re.DOTALL,
     ))

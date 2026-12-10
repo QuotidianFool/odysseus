@@ -895,3 +895,71 @@ def test_inspect_saved_file_requests_artifact_readback_verification():
 
     assert agent_loop._requested_post_edit_verification(request)
     assert agent_loop._requested_artifact_readback(request)
+
+
+def test_read_the_file_back_requests_artifact_readback():
+    for request in (
+        "Write the heading into test.txt in the workspace, read the file back, and tell me what it says.",
+        "Save notes.md, then read that output back.",
+        "Create report.md and read it back.",
+    ):
+        assert agent_loop._requested_artifact_readback(request), request
+    for request in ("Write a poem about coming back.", "Read the news and come back later."):
+        assert not agent_loop._requested_artifact_readback(request), request
+
+
+def _patch_loop_capturing_messages(monkeypatch, responses):
+    _patch_loop(monkeypatch, responses)
+    seen = []
+    call_index = 0
+
+    async def stream(_candidates, messages, **kwargs):
+        nonlocal call_index
+        seen.append(json.dumps(messages, default=str))
+        response = responses[min(call_index, len(responses) - 1)]
+        call_index += 1
+        yield f'data: {json.dumps({"delta": response})}\n\n'
+        yield "data: [DONE]\n\n"
+
+    monkeypatch.setattr(agent_loop, "stream_llm_with_fallback", stream)
+    return seen
+
+
+def test_post_write_verification_nudge_keeps_the_write_and_names_read_file(monkeypatch):
+    seen = _patch_loop_capturing_messages(
+        monkeypatch,
+        [
+            "```write_file\ntest.txt\nExample Domain\n```",
+            '<tool_call><invoke name="read_file"><parameter name="path">test.txt</parameter></invoke></tool_call>',
+            "Done. test.txt says Example Domain.",
+        ],
+    )
+
+    _run(
+        "Write Example Domain into test.txt, read the file back, and tell me what it says.",
+        max_rounds=5,
+        relevant_tools={"write_file", "read_file"},
+    )
+
+    assert len(seen) >= 2
+    after_write = seen[1]
+    # The model must still see its own write and the result, or it repeats the identical write.
+    assert "executed write_file" in after_write
+    # The verification nudge must not send the model to a tool it was not offered.
+    assert "host_shell" not in after_write
+
+
+def test_verification_nudge_never_names_a_tool_that_is_not_offered(monkeypatch):
+    seen = _patch_loop_capturing_messages(
+        monkeypatch,
+        [
+            "```write_file\nfix.py\nprint('ok')\n```",
+            '<tool_call><invoke name="read_file"><parameter name="path">fix.py</parameter></invoke></tool_call>',
+            "Done.",
+        ],
+    )
+
+    _run("Write fix.py and then run the tests.", max_rounds=5, relevant_tools={"write_file", "read_file"})
+
+    assert len(seen) >= 2
+    assert "host_shell" not in seen[1]
