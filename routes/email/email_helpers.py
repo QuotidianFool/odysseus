@@ -1257,11 +1257,22 @@ def _get_email_config(account_id: str | None = None, owner: str = "") -> dict:
         "imap_starttls": settings.get("imap_starttls", True),
         "from_address": settings.get("email_from", os.environ.get("EMAIL_FROM", "")),
     }
+    # Warn once per process: the UI polls this, and an unconfigured mailbox
+    # otherwise logged two warnings every 30 seconds.
     if not (cfg["smtp_host"] and cfg["smtp_user"] and cfg["smtp_password"]):
-        logger.warning("SMTP not configured — add an Email Account in Settings or set env vars")
+        _warn_once("smtp", "SMTP not configured — add an Email Account in Settings or set env vars")
     if not (cfg["imap_host"] and cfg["imap_user"] and cfg["imap_password"]):
-        logger.warning("IMAP not configured — add an Email Account in Settings or set env vars")
+        _warn_once("imap", "IMAP not configured — add an Email Account in Settings or set env vars")
     return cfg
+
+
+_WARNED_ONCE: set[str] = set()
+
+
+def _warn_once(key: str, message: str) -> None:
+    if key not in _WARNED_ONCE:
+        _WARNED_ONCE.add(key)
+        logger.warning(message)
 
 
 def _list_email_accounts() -> list[dict]:
