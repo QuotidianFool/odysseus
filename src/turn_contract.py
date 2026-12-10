@@ -1860,7 +1860,7 @@ def selected_tools_for_request(message: str) -> frozenset[str] | None:
         # "open".  When the same request also asks for a workspace file, it is
         # a compound job and keeps the bounded local read/write/verify tools.
         if _requests_workspace_file_output(raw_text):
-            return frozenset({"web_fetch", "read_file", "write_file", "edit_file", "python"})
+            return None
         return frozenset({"web_fetch"})
     if requests_independent_web_source(text):
         # Asking for independent corroboration requires discovery of a source;
