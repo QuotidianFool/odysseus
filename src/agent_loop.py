@@ -24997,6 +24997,19 @@ async def stream_agent_loop(
         client_runtime_context,
         instruction=_verifier_instruction,
     )
+    if (
+        workspace
+        and not _completion_requirements.workspace_root
+        and not (
+            isinstance(client_runtime_context, dict)
+            and isinstance(client_runtime_context.get("completion_requirements"), dict)
+        )
+    ):
+        # Requirements inferred from the wording (scheduled tasks, plain
+        # chats) get the run's workspace, so an edit by absolute path matches
+        # a relative required artifact. Callers that declare their own
+        # requirements keep exactly what they declared.
+        _completion_requirements = replace(_completion_requirements, workspace_root=str(workspace))
     _terminal_completion_contract = bool(
         isinstance(client_runtime_context, dict)
         and client_runtime_context.get("terminal_agent") is True

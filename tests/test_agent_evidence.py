@@ -941,3 +941,34 @@ def test_exhaustion_and_awaiting_user_are_non_completion_states():
     ledger = EvidenceLedger()
     assert ledger.evaluate(exhausted=True).status == CompletionStatus.EXHAUSTED
     assert ledger.evaluate(awaiting_user=True).status == CompletionStatus.AWAITING_USER
+
+
+def test_bare_name_of_a_named_path_is_the_same_artifact():
+    requirements = infer_completion_requirements(
+        "In the workspace, write watch/example/changes.md: check the pages, save new snapshots, "
+        "append a dated line per real change, then read changes.md back."
+    )
+    assert requirements.required_artifacts == ("watch/example/changes.md",)
+
+
+def test_edit_by_absolute_path_satisfies_relative_artifact_in_workspace(tmp_path):
+    from dataclasses import replace
+
+    target = tmp_path / "watch" / "example" / "changes.md"
+    target.parent.mkdir(parents=True)
+    target.write_text("- 2026-12-11: no changes\n")
+    requirements = replace(
+        infer_completion_requirements("Write watch/example/changes.md"),
+        workspace_root=str(tmp_path),
+    )
+    ledger = EvidenceLedger.from_tool_events(
+        [{
+            "round": 1,
+            "tool": "edit_file",
+            "command": json.dumps({"path": str(target), "old_string": "a", "new_string": "b"}),
+            "output": f"Edited {target} (1 replacement)",
+            "exit_code": 0,
+        }],
+        requirements,
+    )
+    assert ledger.evaluate().can_complete is True

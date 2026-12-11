@@ -61,6 +61,27 @@ def _background_owner_filter(column):
     return or_(column.is_(None), ~column.like("sft\\_%", escape="\\"))
 
 
+def _hold_awake():
+    """Keep a Mac from idle-sleeping while a run is in progress.
+
+    A run that starts in a brief maintenance wake would otherwise stall when
+    the Mac goes back to sleep. ``caffeinate -i`` works on battery too, and
+    ``-w`` ends it if Odysseus exits. Returns None off macOS.
+    """
+    import os
+    import shutil
+    import subprocess
+    import sys
+
+    tool = shutil.which("caffeinate")
+    if sys.platform != "darwin" or not tool:
+        return None
+    try:
+        return subprocess.Popen([tool, "-i", "-w", str(os.getpid())])
+    except OSError:
+        return None
+
+
 def _utcnow() -> datetime:
     """Return naive UTC for task DB fields without using deprecated APIs."""
     return datetime.now(timezone.utc).replace(tzinfo=None)
@@ -1084,6 +1105,7 @@ class TaskScheduler:
                             return
 
                 foreground_monitor = asyncio.create_task(_cancel_if_foreground_active())
+            awake = _hold_awake()
             try:
                 if task_type == "action":
                     result, success = await self._execute_action(task, run_id=run_id)
@@ -1166,6 +1188,8 @@ class TaskScheduler:
                 db.commit()
                 return
             finally:
+                if awake:
+                    awake.terminate()
                 if foreground_monitor and not foreground_monitor.done():
                     foreground_monitor.cancel()
                     try:
@@ -2087,6 +2111,7 @@ class TaskScheduler:
         approval_pause = None
         stream_error = None
         completion_status = None
+        completion_blocked = ""
 
         # Honor per-task max_steps (defense against runaway agent loops).
         # Falls back to 20 if not set — the historical default.
@@ -2148,6 +2173,9 @@ class TaskScheduler:
                             full_text += data["delta"]
                         elif data.get("type") == "completion_decision":
                             completion_status = str((data.get("data") or {}).get("status") or "")
+                            decision = data.get("data") or {}
+                            if decision.get("can_complete") is False:
+                                completion_blocked = str(decision.get("reason") or "task incomplete")
                         elif data.get("type") == "final_response":
                             # The completion gate may present its sanitized
                             # answer as one replacement instead of deltas.
@@ -2206,6 +2234,13 @@ class TaskScheduler:
                 return full_text
             done = "\n".join(tool_results[-5:])
             return f"Model request failed: {stream_error}" + (f"\n\nTool results before the failure:\n{done}" if done else "")
+
+        if completion_blocked:
+            # The completion gate says the work is not done (a missing file,
+            # say, or a stalled model). Record the run as an error so it is
+            # never reported or chained as a success.
+            self._last_llm_error = completion_blocked
+            return full_text if full_text.strip() else f"Task incomplete: {completion_blocked}"
 
         # Grace summarization — if the model exhausted rounds on tool calls
         # without producing a final text response, do one last LLM call

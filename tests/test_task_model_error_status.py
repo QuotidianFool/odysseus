@@ -84,3 +84,39 @@ def test_model_error_after_verified_work_stays_a_success(monkeypatch):
     ])
     assert result.startswith("Done.")
     assert not scheduler._last_llm_error
+
+
+def test_gate_saying_incomplete_is_an_error_without_a_model_error(monkeypatch):
+    # A stalled model (the Mac asleep) ends the round with no error event;
+    # the completion gate still knows the file was never written.
+    scheduler, result = _run_with_stream(monkeypatch, [
+        _data({"type": "final_response", "content": "The task is incomplete: required artifacts lack successful mutation evidence."}),
+        _data({"type": "completion_decision", "data": {
+            "status": "blocked", "can_complete": False,
+            "reason": "required artifacts lack successful mutation evidence"}}),
+    ])
+    assert "incomplete" in result
+    assert scheduler._last_llm_error == "required artifacts lack successful mutation evidence"
+
+
+def test_gate_saying_complete_stays_a_success(monkeypatch):
+    scheduler, result = _run_with_stream(monkeypatch, [
+        _data({"delta": "Wrote changes.md."}),
+        _data({"type": "completion_decision", "data": {"status": "verified", "can_complete": True}}),
+    ])
+    assert result == "Wrote changes.md."
+    assert scheduler._last_llm_error is None
+
+
+def test_hold_awake_runs_caffeinate_only_on_macos(monkeypatch):
+    import subprocess
+    import sys
+
+    started = []
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/caffeinate")
+    monkeypatch.setattr(subprocess, "Popen", lambda args: started.append(args) or "proc")
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert ts._hold_awake() is None
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert ts._hold_awake() == "proc"
+    assert started[0][:3] == ["/usr/bin/caffeinate", "-i", "-w"]

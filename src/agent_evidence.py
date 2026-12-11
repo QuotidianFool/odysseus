@@ -359,6 +359,14 @@ def infer_completion_requirements(
                 paths.append(path)
     paths = [path.rstrip("/") if path != "/" else path for path in paths]
     paths = list(dict.fromkeys(paths))
+    # "Write watch/x/changes.md ... then read changes.md back" names one file
+    # twice. A bare filename that is the last part of another named path is
+    # that same file, not a second required artifact at the workspace root.
+    paths = [
+        path for path in paths
+        if "/" in path
+        or not any(other != path and other.endswith("/" + path) for other in paths)
+    ]
     input_identities = {
         _workspace_path_identity(path)
         for path in known_input_paths
