@@ -475,6 +475,9 @@ class TaskScheduler:
         self._run_semaphore = asyncio.Semaphore(1)
         self._concurrency_cap = 1
         self._task_handles = {}
+        # Tasks cancelled because someone started using Odysseus; their
+        # cancellation path retries them in 15 minutes instead of skipping.
+        self._foreground_stopped: set = set()
 
     @contextlib.asynccontextmanager
     async def _executing_guard(self):
@@ -1150,6 +1153,9 @@ class TaskScheduler:
                 db.commit()
                 return
             except asyncio.CancelledError:
+                if task_id in self._foreground_stopped:
+                    self._foreground_stopped.discard(task_id)
+                    foreground_cancel["hit"] = True
                 msg = (
                     "Paused because Odysseus became active"
                     if foreground_cancel.get("hit")
@@ -2579,6 +2585,7 @@ class TaskScheduler:
         for task_id in task_ids:
             handle = self._task_handles.get(task_id)
             if handle and not handle.done():
+                self._foreground_stopped.add(task_id)
                 if not handle.cancelling():
                     handle.cancel()
                 stopped += 1

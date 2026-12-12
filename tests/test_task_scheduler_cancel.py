@@ -301,3 +301,46 @@ def test_running_task_cancel_keeps_event_loop_responsive_during_database_lock(
         assert task.status == 'active'
         assert task.last_run is not None
         assert task.next_run > datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def test_foreground_stop_of_a_scheduled_run_retries_in_15_minutes(scheduler_db, monkeypatch):
+    # A browser tab that wakes with the Mac sends a page request; the daily job
+    # it interrupts must come back in 15 minutes, not tomorrow.
+    session_local, ScheduledTask, TaskRun = scheduler_db
+    from src.task_scheduler import TaskScheduler
+    from src.builtin_actions import BUILTIN_ACTIONS
+    monkeypatch.setenv('BACKGROUND_TASK_FOREGROUND_GATE', 'false')
+    from src.agent_runtime.authority import seal_task_authority
+    with session_local() as db:
+        db.add(ScheduledTask(id='daily-task', owner='alice', name='Fixture daily',
+            task_type='action', action='fixture_wait', status='active',
+            schedule='daily', scheduled_time='06:00',
+            request_authority_json=seal_task_authority('', 'action', 'fixture_wait', owner='alice')))
+        db.commit()
+    started = asyncio.Event()
+
+    async def external_action(**kwargs):
+        started.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setitem(BUILTIN_ACTIONS, 'fixture_wait', external_action)
+
+    async def drive():
+        scheduler = TaskScheduler(None)
+        assert await scheduler.run_task_now('daily-task')
+        await asyncio.wait_for(started.wait(), timeout=2)
+        pending = scheduler._task_handles['daily-task']
+        assert await scheduler.stop_background_tasks_for_foreground(reason='GET /api/notes') >= 1
+        try:
+            await pending
+        except asyncio.CancelledError:
+            pass
+        assert 'daily-task' not in getattr(scheduler, '_foreground_stopped', set())
+
+    asyncio.run(asyncio.wait_for(drive(), timeout=15))
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    with session_local() as db:
+        task = db.get(ScheduledTask, 'daily-task')
+        assert timedelta(minutes=14) < task.next_run - now <= timedelta(minutes=15)
+        run = db.query(TaskRun).filter_by(task_id='daily-task').one()
+        assert run.status == 'aborted'
